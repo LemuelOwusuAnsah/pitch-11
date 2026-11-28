@@ -17,6 +17,7 @@ declare global {
 
 type Score = { home: number; away: number };
 type FormationSlot = { pos: { x: number; y: number } };
+type Vec2 = { x: number; y: number };
 
 export class MatchScene extends Phaser.Scene {
   private ball!: Ball;
@@ -69,8 +70,7 @@ export class MatchScene extends Phaser.Scene {
     });
 
     this.awayPlayers = awayPlacements.map((p, i) => {
-      const player = new Player(this, p.pos.x, p.pos.y, 'away-' + i, 'away', i + 1);
-      return player;
+      return new Player(this, p.pos.x, p.pos.y, 'away-' + i, 'away', i + 1);
     });
 
     this.inputSystem = new Input(this);
@@ -189,8 +189,13 @@ export class MatchScene extends Phaser.Scene {
   }
 
   public update(): void {
+    if (this.inputSystem.consumeSwitch()) {
+      this.switchPlayer();
+    }
+
     const move = this.inputSystem.getMoveVector();
-    const speed = 8;
+    const sprinting = this.inputSystem.isSprinting();
+    const speed = GameConfig.movement.baseSpeed * (sprinting ? GameConfig.movement.sprintMultiplier : 1);
     this.activePlayer.setVelocity(move.x * speed, move.y * speed);
 
     this.updateHomeAi();
@@ -200,6 +205,7 @@ export class MatchScene extends Phaser.Scene {
     this.awayPlayers.forEach((p) => p.update());
 
     this.handleKick();
+    this.handlePass();
     this.updatePowerBar();
 
     if (!this.goalCooldown) {
@@ -207,21 +213,39 @@ export class MatchScene extends Phaser.Scene {
     }
   }
 
+  private switchPlayer(): void {
+    const ballPos = { x: this.ball.x, y: this.ball.y };
+    let best: Player | null = null;
+    let bestDist = Infinity;
+    for (const p of this.homePlayers) {
+      if (p === this.activePlayer) continue;
+      const d = distance({ x: p.x, y: p.y }, ballPos);
+      if (d < bestDist) {
+        bestDist = d;
+        best = p;
+      }
+    }
+    if (!best) return;
+    this.activePlayer.setActive(false);
+    this.activePlayer = best;
+    this.activePlayer.setActive(true);
+  }
+
   private updateHomeAi(): void {
     const ballPos = { x: this.ball.x, y: this.ball.y };
     const activePos = { x: this.activePlayer.x, y: this.activePlayer.y };
-    const nearestIdx = this.findNearest(ballPos);
+    const nearestIdx = this.findNearest(this.homePlayers, ballPos, true);
     for (let i = 0; i < this.homePlayers.length; i++) {
       const p = this.homePlayers[i];
       const slot = this.homeSlots[i];
-      if (!p || !slot || p.isActive) continue;
+      if (!p || !slot || p === this.activePlayer) continue;
       const out = computeAiVelocity({
         playerPos: { x: p.x, y: p.y },
         formationTarget: slot.pos,
         ballPos,
         activePlayerPos: activePos,
         isNearestToBall: i === nearestIdx,
-        speed: 8,
+        speed: GameConfig.movement.aiSpeed,
       });
       p.setVelocity(out.vx, out.vy);
     }
@@ -230,7 +254,7 @@ export class MatchScene extends Phaser.Scene {
   private updateAwayAi(): void {
     const ballPos = { x: this.ball.x, y: this.ball.y };
     const noActive = { x: -10000, y: -10000 };
-    const nearestIdx = this.findNearestAway(ballPos);
+    const nearestIdx = this.findNearest(this.awayPlayers, ballPos, false);
     for (let i = 0; i < this.awayPlayers.length; i++) {
       const p = this.awayPlayers[i];
       const slot = this.awaySlots[i];
@@ -241,33 +265,19 @@ export class MatchScene extends Phaser.Scene {
         ballPos,
         activePlayerPos: noActive,
         isNearestToBall: i === nearestIdx,
-        speed: 8,
+        speed: GameConfig.movement.aiSpeed,
       });
       p.setVelocity(out.vx, out.vy);
     }
   }
 
-  private findNearest(ballPos: { x: number; y: number }): number {
+  private findNearest(players: Player[], ballPos: Vec2, skipActive: boolean): number {
     let best = -1;
     let bestDist = Infinity;
-    for (let i = 0; i < this.homePlayers.length; i++) {
-      const p = this.homePlayers[i];
-      if (!p || p.isActive) continue;
-      const d = distance({ x: p.x, y: p.y }, ballPos);
-      if (d < bestDist) {
-        bestDist = d;
-        best = i;
-      }
-    }
-    return best;
-  }
-
-  private findNearestAway(ballPos: { x: number; y: number }): number {
-    let best = -1;
-    let bestDist = Infinity;
-    for (let i = 0; i < this.awayPlayers.length; i++) {
-      const p = this.awayPlayers[i];
+    for (let i = 0; i < players.length; i++) {
+      const p = players[i];
       if (!p) continue;
+      if (skipActive && p === this.activePlayer) continue;
       const d = distance({ x: p.x, y: p.y }, ballPos);
       if (d < bestDist) {
         bestDist = d;
@@ -296,6 +306,52 @@ export class MatchScene extends Phaser.Scene {
     const by = this.ball.y;
     if (Math.hypot(bx - px, by - py) > GameConfig.kick.possessionRadius) return;
     this.ball.kick(kick.aim.x - px, kick.aim.y - py, kick.power);
+  }
+
+  private handlePass(): void {
+    const aim = this.inputSystem.consumePass();
+    if (!aim) return;
+    const px = this.activePlayer.x;
+    const py = this.activePlayer.y;
+    const bx = this.ball.x;
+    const by = this.ball.y;
+    if (Math.hypot(bx - px, by - py) > GameConfig.kick.possessionRadius) return;
+
+    const aimDx = aim.x - px;
+    const aimDy = aim.y - py;
+    const aimLen = Math.hypot(aimDx, aimDy);
+    if (aimLen < 0.001) return;
+    const aimNorm = { x: aimDx / aimLen, y: aimDy / aimLen };
+
+    let target: Player | null = null;
+    let bestScore = Infinity;
+    const coneHalf = (GameConfig.pass.coneDeg * Math.PI) / 180 / 2;
+
+    for (const p of this.homePlayers) {
+      if (p === this.activePlayer) continue;
+      const dx = p.x - px;
+      const dy = p.y - py;
+      const d = Math.hypot(dx, dy);
+      if (d < 1 || d > GameConfig.pass.radius) continue;
+      const nx = dx / d;
+      const ny = dy / d;
+      const dot = nx * aimNorm.x + ny * aimNorm.y;
+      const angle = Math.acos(Math.min(1, Math.max(-1, dot)));
+      if (angle > coneHalf) continue;
+      const score = angle + d * 0.001;
+      if (score < bestScore) {
+        bestScore = score;
+        target = p;
+      }
+    }
+
+    if (target) {
+      const tx = target.x - bx;
+      const ty = target.y - by;
+      this.ball.kick(tx, ty, GameConfig.pass.speed);
+    } else {
+      this.ball.kick(aimDx, aimDy, GameConfig.pass.speed);
+    }
   }
 
   private onGoal(scoringSide: 'home' | 'away'): void {

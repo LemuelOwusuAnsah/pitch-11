@@ -13,11 +13,16 @@ export class Input {
     left: Phaser.Input.Keyboard.Key;
     right: Phaser.Input.Keyboard.Key;
   };
+  private readonly sprintKey: Phaser.Input.Keyboard.Key;
+  private readonly switchKey: Phaser.Input.Keyboard.Key;
 
   private charging = false;
   private chargeStartMs = 0;
   private mouseWorld: AimVector = { x: 0, y: 0 };
   private kickPending = false;
+  private passPending = false;
+  private switchPending = false;
+  private wasSwitchDown = false;
 
   constructor(scene: Phaser.Scene) {
     this.scene = scene;
@@ -34,11 +39,17 @@ export class Input {
       left: Phaser.Input.Keyboard.KeyCodes.A,
       right: Phaser.Input.Keyboard.KeyCodes.D,
     }) as Input['wasd'];
+    this.sprintKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
+    this.switchKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.Q);
+
+    scene.input.mouse?.disableContextMenu();
 
     scene.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       if (pointer.leftButtonDown()) {
         this.charging = true;
         this.chargeStartMs = performance.now();
+      } else if (pointer.rightButtonDown()) {
+        this.passPending = true;
       }
     });
 
@@ -71,6 +82,10 @@ export class Input {
     return { x: x / len, y: y / len };
   }
 
+  public isSprinting(): boolean {
+    return this.sprintKey.isDown;
+  }
+
   public isCharging(): boolean {
     return this.charging;
   }
@@ -90,14 +105,6 @@ export class Input {
     return this.mouseWorld;
   }
 
-  public getAimFrom(playerX: number, playerY: number): AimVector {
-    const dx = this.mouseWorld.x - playerX;
-    const dy = this.mouseWorld.y - playerY;
-    const len = Math.sqrt(dx * dx + dy * dy);
-    if (len < 0.001) return { x: 1, y: 0 };
-    return { x: dx / len, y: dy / len };
-  }
-
   public consumeKick(): { power: number; aim: AimVector } | null {
     if (!this.kickPending) return null;
     this.kickPending = false;
@@ -105,5 +112,19 @@ export class Input {
     const ratio = Math.min(1, elapsed / GameConfig.kick.chargeTimeMs);
     const power = GameConfig.kick.minPower + (GameConfig.kick.maxPower - GameConfig.kick.minPower) * ratio;
     return { power, aim: this.mouseWorld };
+  }
+
+  public consumePass(): AimVector | null {
+    if (!this.passPending) return null;
+    this.passPending = false;
+    return this.mouseWorld;
+  }
+
+  public consumeSwitch(): boolean {
+    const isDown = this.switchKey.isDown;
+    const rising = isDown && !this.wasSwitchDown;
+    this.wasSwitchDown = isDown;
+    if (!rising) return false;
+    return true;
   }
 }

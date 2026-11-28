@@ -13,7 +13,7 @@ export class Goal {
 
   constructor(scene: Phaser.Scene, side: Side, pitchWidthPx: number, pitchHeightPx: number) {
     this.side = side;
-    const goalWidthPx = 7.32 * GameConfig.pitch.pixelsPerMeter;
+    const goalWidthPx = 12 * GameConfig.pitch.pixelsPerMeter;
     this.mouthTopY = pitchHeightPx / 2 - goalWidthPx / 2;
     this.mouthBottomY = pitchHeightPx / 2 + goalWidthPx / 2;
     this.lineX = side === 'left' ? 0 : pitchWidthPx;

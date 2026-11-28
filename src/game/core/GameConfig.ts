@@ -18,13 +18,24 @@ export const GameConfig = {
   camera: {
     lerp: 0.08,
   },
+  movement: {
+    baseSpeed: 8,
+    sprintMultiplier: 1.6,
+    aiSpeed: 8,
+    aiSprintChance: 0.15,
+  },
   kick: {
     minPower: 4,
     maxPower: 22,
     chargeTimeMs: 900,
-    possessionRadius: 40,
+    possessionRadius: 44,
     powerBarWidth: 240,
     powerBarHeight: 12,
+  },
+  pass: {
+    speed: 14,
+    radius: 260,
+    coneDeg: 60,
   },
   sceneKeys: {
     boot: 'BootScene',
