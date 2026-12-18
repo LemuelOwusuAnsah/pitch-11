@@ -44,6 +44,14 @@ export class MatchClock {
     return Math.min(this.gameTotalMin, Math.floor(frac * this.gameTotalMin));
   }
 
+  public halfMinute(): number {
+    return this.gameMinute() % 45;
+  }
+
+  public timeLeftMs(): number {
+    return Math.max(0, this.realTotalMs - this.elapsedMs);
+  }
+
   public display(): string {
     const m = this.gameMinute();
     return String(m).padStart(2, '0') + "'";

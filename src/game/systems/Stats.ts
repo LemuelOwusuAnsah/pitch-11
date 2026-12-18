@@ -20,6 +20,20 @@ export function emptyStats(): MatchStats {
   };
 }
 
+export function resetStats(stats: MatchStats): void {
+  stats.shots = 0;
+  stats.shotsOnTarget = 0;
+  stats.passes = 0;
+  stats.passesCompleted = 0;
+  stats.tackles = 0;
+  stats.tacklesWon = 0;
+  stats.possessionMs = 0;
+}
+
+export function snapshot(stats: MatchStats): MatchStats {
+  return { ...stats };
+}
+
 export function recordShot(stats: MatchStats, onTarget: boolean): MatchStats {
   return {
     ...stats,
@@ -52,4 +66,14 @@ export function possessionPercent(a: MatchStats, b: MatchStats): number {
   const total = a.possessionMs + b.possessionMs;
   if (total === 0) return 50;
   return Math.round((a.possessionMs / total) * 100);
+}
+
+export function passAccuracyPercent(stats: MatchStats): number {
+  if (stats.passes === 0) return 0;
+  return Math.round((stats.passesCompleted / stats.passes) * 100);
+}
+
+export function shotAccuracyPercent(stats: MatchStats): number {
+  if (stats.shots === 0) return 0;
+  return Math.round((stats.shotsOnTarget / stats.shots) * 100);
 }
