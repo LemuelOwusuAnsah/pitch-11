@@ -1,6 +1,5 @@
 import type { Player } from '../entities/Player';
 import type { Vec2 } from '../core/Math';
-import { distance } from '../core/Math';
 
 export type PassTarget = {
   player: Player;
@@ -40,4 +39,31 @@ export function findPassTarget(
     }
   }
   return best ? best.player : null;
+}
+
+export function countInCone(
+  from: Vec2,
+  aim: Vec2,
+  teammates: ReadonlyArray<Player>,
+  exclude: Player,
+  maxRadiusPx: number,
+  coneHalfRad: number
+): number {
+  const aimDx = aim.x - from.x;
+  const aimDy = aim.y - from.y;
+  const aimLen = Math.hypot(aimDx, aimDy);
+  if (aimLen < 0.001) return 0;
+  const aimNorm = { x: aimDx / aimLen, y: aimDy / aimLen };
+  let count = 0;
+  for (const p of teammates) {
+    if (p === exclude) continue;
+    const dx = p.x - from.x;
+    const dy = p.y - from.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 1 || d > maxRadiusPx) continue;
+    const dot = (dx / d) * aimNorm.x + (dy / d) * aimNorm.y;
+    const angle = Math.acos(Math.min(1, Math.max(-1, dot)));
+    if (angle <= coneHalfRad) count += 1;
+  }
+  return count;
 }
