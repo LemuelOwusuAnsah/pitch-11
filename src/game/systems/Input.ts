@@ -15,14 +15,17 @@ export class Input {
   };
   private readonly sprintKey: Phaser.Input.Keyboard.Key;
   private readonly switchKey: Phaser.Input.Keyboard.Key;
+  private readonly tackleKey: Phaser.Input.Keyboard.Key;
+  private readonly throughKey: Phaser.Input.Keyboard.Key;
 
   private charging = false;
   private chargeStartMs = 0;
   private mouseWorld: AimVector = { x: 0, y: 0 };
   private kickPending = false;
   private passPending = false;
-  private switchPending = false;
   private wasSwitchDown = false;
+  private wasTackleDown = false;
+  private wasThroughDown = false;
 
   constructor(scene: Phaser.Scene) {
     this.scene = scene;
@@ -41,6 +44,8 @@ export class Input {
     }) as Input['wasd'];
     this.sprintKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
     this.switchKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.Q);
+    this.tackleKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.E);
+    this.throughKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.F);
 
     scene.input.mouse?.disableContextMenu();
 
@@ -126,5 +131,19 @@ export class Input {
     this.wasSwitchDown = isDown;
     if (!rising) return false;
     return true;
+  }
+
+  public consumeTackle(): boolean {
+    const isDown = this.tackleKey.isDown;
+    const rising = isDown && !this.wasTackleDown;
+    this.wasTackleDown = isDown;
+    return rising;
+  }
+
+  public consumeThrough(): boolean {
+    const isDown = this.throughKey.isDown;
+    const rising = isDown && !this.wasThroughDown;
+    this.wasThroughDown = isDown;
+    return rising;
   }
 }

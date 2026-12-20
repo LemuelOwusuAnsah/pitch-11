@@ -1,5 +1,4 @@
 import Phaser from 'phaser';
-import { GameConfig } from '../core/GameConfig';
 
 export const BALL_RADIUS_PX = 10;
 const BALL_TEXTURE_KEY = 'ball-tex';
@@ -47,6 +46,20 @@ export class Ball {
 
   public get y(): number {
     return this.sprite.y;
+  }
+
+  public position(): { x: number; y: number } {
+    return { x: this.sprite.x, y: this.sprite.y };
+  }
+
+  public velocity(): { x: number; y: number } {
+    const v = this.body.velocity;
+    return { x: v.x, y: v.y };
+  }
+
+  public speed(): number {
+    const v = this.body.velocity;
+    return Math.hypot(v.x, v.y);
   }
 }
 
