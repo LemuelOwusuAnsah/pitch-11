@@ -2,7 +2,7 @@ import type { Ball } from '../entities/Ball';
 import type { Player } from '../entities/Player';
 import { distance } from '../core/Math';
 
-export type TackleResult = 'no_ball' | 'dispossessed' | 'out_of_range';
+export type TackleResult = 'dispossessed' | 'no_ball' | 'out_of_range' | 'cooldown';
 
 const TACKLE_RADIUS = 34;
 const TACKLE_IMPULSE = 12;
@@ -14,14 +14,15 @@ export class TackleSystem {
   public tryTackle(tackler: Player, ball: Ball): TackleResult {
     const now = performance.now();
     if (now - this.lastTackleMs < TACKLE_COOLDOWN_MS) {
-      return 'no_ball';
+      return 'cooldown';
     }
-    const d = distance({ x: ball.x, y: ball.y }, { x: tackler.x, y: tackler.y });
+    const pos = ball.position();
+    const d = distance(pos, { x: tackler.x, y: tackler.y });
     if (d > TACKLE_RADIUS) {
       return 'out_of_range';
     }
-    const dx = ball.x - tackler.x;
-    const dy = ball.y - tackler.y;
+    const dx = pos.x - tackler.x;
+    const dy = pos.y - tackler.y;
     const len = Math.hypot(dx, dy);
     if (len < 0.001) return 'no_ball';
     this.lastTackleMs = now;
