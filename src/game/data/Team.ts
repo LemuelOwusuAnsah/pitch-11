@@ -57,3 +57,13 @@ export function mirrorFormation(f: Formation): Formation {
     slots: f.slots.map((s) => ({ x: 1 - s.x, y: s.y })),
   };
 }
+
+export function teamByName(name: string): TeamDef | null {
+  if (name === 'home') return HomeTeam;
+  if (name === 'away') return AwayTeam;
+  return null;
+}
+
+export function teamHex(team: TeamDef): string {
+  return '#' + team.primary.toString(16).padStart(6, '0');
+}
