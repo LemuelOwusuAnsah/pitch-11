@@ -60,3 +60,11 @@ export function computeAiVelocity(input: AiInput): AiOutput {
 
   return { vx: nx * s, vy: ny * s };
 }
+
+export function aggressivenessFor(difficulty: 'casual' | 'standard' | 'hard'): number {
+  switch (difficulty) {
+    case 'casual': return 0.7;
+    case 'standard': return 1.0;
+    case 'hard': return 1.3;
+  }
+}

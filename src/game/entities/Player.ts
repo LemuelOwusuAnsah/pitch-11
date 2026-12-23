@@ -11,6 +11,7 @@ export class Player {
   public readonly ring: Phaser.GameObjects.Arc;
   public readonly numberLabel: Phaser.GameObjects.Text;
   public isActive: boolean = false;
+  public isSprinting: boolean = false;
 
   constructor(
     scene: Phaser.Scene,
@@ -56,6 +57,10 @@ export class Player {
   public setActive(active: boolean): void {
     this.isActive = active;
     this.ring.setVisible(active);
+  }
+
+  public setSprinting(sprinting: boolean): void {
+    this.isSprinting = sprinting;
   }
 
   public setVelocity(vx: number, vy: number): void {
