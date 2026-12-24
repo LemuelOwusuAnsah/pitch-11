@@ -35,3 +35,25 @@ export function nearestToBall(
   }
   return best;
 }
+
+export function findNearestByPosition<T extends { x: number; y: number }>(
+  items: ReadonlyArray<T>,
+  point: Vec2,
+  exclude?: T
+): T | null {
+  let best: T | null = null;
+  let bestDist = Infinity;
+  for (const it of items) {
+    if (exclude && it === exclude) continue;
+    const d = distance({ x: it.x, y: it.y }, point);
+    if (d < bestDist) {
+      bestDist = d;
+      best = it;
+    }
+  }
+  return best;
+}
+
+export function isSameTeam(a: Player, b: Player): boolean {
+  return a.team === b.team;
+}
