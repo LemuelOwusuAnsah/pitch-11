@@ -3,11 +3,30 @@ import { GameConfig, PitchWidthPx, PitchHeightPx } from '../core/GameConfig';
 import { Ball } from '../entities/Ball';
 import { Player } from '../entities/Player';
 import { Goal } from '../entities/Goal';
+import { Goalkeeper } from '../entities/Goalkeeper';
 import { Input } from '../systems/Input';
 import { computeAiVelocity } from '../systems/AI';
 import { Formation442 } from '../data/Team';
 import { placeFormation } from '../systems/Formation';
 import { distance } from '../core/Math';
+import {
+  createMatch,
+  recordGoal,
+  toKickoff,
+  toPlay,
+  toHalftime,
+  toFulltime,
+  type MatchData,
+} from '../systems/MatchState';
+import { MatchClock } from '../systems/Clock';
+import { Hud } from '../systems/Hud';
+import { Toast } from '../systems/Toast';
+import { decideGkAction } from '../systems/GoalkeeperAI';
+import { tryCatch } from '../systems/GoalkeeperCatch';
+import { clearBall } from '../systems/GoalkeeperClear';
+import { tryKick } from '../systems/Kick';
+import { findPassTarget } from '../systems/Pass';
+import { findSwitchTarget } from '../systems/Switch';
 
 declare global {
   interface Window {
@@ -15,9 +34,10 @@ declare global {
   }
 }
 
-type Score = { home: number; away: number };
 type FormationSlot = { pos: { x: number; y: number } };
-type Vec2 = { x: number; y: number };
+
+const FULL_TIME_GAME_MIN = 90;
+const MATCH_REAL_MS = 5 * 60 * 1000;
 
 export class MatchScene extends Phaser.Scene {
   private ball!: Ball;
@@ -26,17 +46,23 @@ export class MatchScene extends Phaser.Scene {
   private awayPlayers: Player[] = [];
   private homeSlots: FormationSlot[] = [];
   private awaySlots: FormationSlot[] = [];
+  private homeGk!: Goalkeeper;
+  private awayGk!: Goalkeeper;
+
   private inputSystem!: Input;
   private leftGoal!: Goal;
   private rightGoal!: Goal;
-  private score: Score = { home: 0, away: 0 };
-  private goalCooldown = false;
+
+  private match: MatchData = createMatch();
+  private clock = new MatchClock(MATCH_REAL_MS, FULL_TIME_GAME_MIN);
+  private hud!: Hud;
+  private toast!: Toast;
 
   private powerBarBg!: Phaser.GameObjects.Graphics;
   private powerBarFill!: Phaser.GameObjects.Graphics;
-  private hudHome!: Phaser.GameObjects.Text;
-  private hudAway!: Phaser.GameObjects.Text;
-  private hudDivider!: Phaser.GameObjects.Text;
+  private phaseTimerMs = 0;
+  private halftimeShown = false;
+  private gkHoldingMs = 0;
 
   constructor() {
     super(GameConfig.sceneKeys.match);
@@ -57,20 +83,26 @@ export class MatchScene extends Phaser.Scene {
     const homePlacements = placeFormation(Formation442, 'home', pitch, 120);
     const awayPlacements = placeFormation(Formation442, 'away', pitch, 120);
 
-    this.homeSlots = homePlacements.map((p) => ({ pos: p.pos }));
-    this.awaySlots = awayPlacements.map((p) => ({ pos: p.pos }));
+    this.homeSlots = homePlacements.slice(1).map((p) => ({ pos: p.pos }));
+    this.awaySlots = awayPlacements.slice(1).map((p) => ({ pos: p.pos }));
+
+    const homeOutfield = homePlacements.slice(1);
+    const awayOutfield = awayPlacements.slice(1);
+
+    this.homeGk = new Goalkeeper(this, 'left', PitchWidthPx, PitchHeightPx);
+    this.awayGk = new Goalkeeper(this, 'right', PitchWidthPx, PitchHeightPx);
 
     const startIdx = this.findClosestSlotToBall(this.homeSlots, cx, cy);
-    this.homePlayers = homePlacements.map((p, i) => {
+    this.homePlayers = homeOutfield.map((p, i) => {
       const isActive = i === startIdx;
-      const player = new Player(this, p.pos.x, p.pos.y, 'home-' + i, 'home', i + 1);
+      const player = new Player(this, p.pos.x, p.pos.y, 'home-' + i, 'home', i + 2);
       player.setActive(isActive);
       if (isActive) this.activePlayer = player;
       return player;
     });
 
-    this.awayPlayers = awayPlacements.map((p, i) => {
-      return new Player(this, p.pos.x, p.pos.y, 'away-' + i, 'away', i + 1);
+    this.awayPlayers = awayOutfield.map((p, i) => {
+      return new Player(this, p.pos.x, p.pos.y, 'away-' + i, 'away', i + 2);
     });
 
     this.inputSystem = new Input(this);
@@ -81,7 +113,15 @@ export class MatchScene extends Phaser.Scene {
 
     this.buildWalls();
     this.buildPowerBar();
-    this.buildHud();
+    this.hud = new Hud(this);
+    this.toast = new Toast(this);
+
+    this.hud.setScore(0, 0);
+    this.hud.setClock(this.clock.display());
+
+    this.match = toKickoff(this.match);
+    this.phaseTimerMs = 1500;
+    this.toast.show({ text: 'KICK-OFF', durationMs: 1200 });
   }
 
   private findClosestSlotToBall(slots: FormationSlot[], bx: number, by: number): number {
@@ -134,10 +174,7 @@ export class MatchScene extends Phaser.Scene {
     this.powerBarFill.setVisible(false);
 
     this.positionPowerBar();
-    this.scale.on('resize', () => {
-      this.positionPowerBar();
-      this.positionHud();
-    });
+    this.scale.on('resize', () => this.positionPowerBar());
   }
 
   private positionPowerBar(): void {
@@ -162,33 +199,62 @@ export class MatchScene extends Phaser.Scene {
     this.powerBarFill.fillRoundedRect(0, -h / 2, Math.max(1, Math.floor(w * ratio)), h, 3);
   }
 
-  private buildHud(): void {
-    const style = {
-      fontFamily: 'system-ui, -apple-system, sans-serif',
-      fontSize: '22px',
-      color: '#ffffff',
-      fontStyle: 'bold',
-    } as const;
-    this.hudHome = this.add.text(0, 0, '0', style).setOrigin(0.5).setScrollFactor(0).setDepth(2000);
-    this.hudDivider = this.add.text(0, 0, '\u2013', style).setOrigin(0.5).setScrollFactor(0).setDepth(2000);
-    this.hudAway = this.add.text(0, 0, '0', style).setOrigin(0.5).setScrollFactor(0).setDepth(2000);
-    this.positionHud();
-  }
+  public update(_time: number, delta: number): void {
+    if (this.match.phase === 'kickoff') {
+      this.phaseTimerMs -= delta;
+      this.freezeAll();
+      if (this.phaseTimerMs <= 0) {
+        this.match = toPlay(this.match);
+        this.clock.start();
+      }
+      return;
+    }
 
-  private positionHud(): void {
-    const cam = this.cameras.main;
-    const cx = cam.width / 2;
-    this.hudHome.setPosition(cx - 30, 32);
-    this.hudDivider.setPosition(cx, 32);
-    this.hudAway.setPosition(cx + 30, 32);
-  }
+    if (this.match.phase === 'goal') {
+      this.phaseTimerMs -= delta;
+      this.freezeAll();
+      if (this.phaseTimerMs <= 0) {
+        this.resetPositions();
+        this.match = toKickoff(this.match);
+        this.phaseTimerMs = 1500;
+        this.toast.show({ text: 'KICK-OFF', durationMs: 1000 });
+      }
+      return;
+    }
 
-  private updateHud(): void {
-    this.hudHome.setText(String(this.score.home));
-    this.hudAway.setText(String(this.score.away));
-  }
+    if (this.match.phase === 'halftime') {
+      this.phaseTimerMs -= delta;
+      this.freezeAll();
+      if (this.phaseTimerMs <= 0) {
+        this.match = toPlay(this.match);
+        this.clock.start();
+      }
+      return;
+    }
 
-  public update(): void {
+    if (this.match.phase === 'fulltime') {
+      this.freezeAll();
+      return;
+    }
+
+    this.clock.tick(delta);
+    this.hud.setClock(this.clock.display());
+
+    if (!this.halftimeShown && this.clock.gameMinute() >= 45) {
+      this.halftimeShown = true;
+      this.clock.stop();
+      this.match = toHalftime(this.match);
+      this.phaseTimerMs = 2000;
+      this.toast.show({ text: 'HALF-TIME', durationMs: 1800 });
+      return;
+    }
+
+    if (this.clock.isFinished()) {
+      this.match = toFulltime(this.match);
+      this.toast.show({ text: 'FULL-TIME', color: '#ef4444', durationMs: 4000 });
+      return;
+    }
+
     if (this.inputSystem.consumeSwitch()) {
       this.switchPlayer();
     }
@@ -200,6 +266,7 @@ export class MatchScene extends Phaser.Scene {
 
     this.updateHomeAi();
     this.updateAwayAi();
+    this.updateGoalkeepers(delta);
     this.ball.update();
     this.homePlayers.forEach((p) => p.update());
     this.awayPlayers.forEach((p) => p.update());
@@ -208,31 +275,35 @@ export class MatchScene extends Phaser.Scene {
     this.handlePass();
     this.updatePowerBar();
 
-    if (!this.goalCooldown) {
+    if (!this.isGoalCooldownActive()) {
       this.checkGoals();
     }
   }
 
+  private isGoalCooldownActive(): boolean {
+    return this.match.phase !== 'play';
+  }
+
+  private freezeAll(): void {
+    this.activePlayer.setVelocity(0, 0);
+    this.homePlayers.forEach((p) => p.setVelocity(0, 0));
+    this.awayPlayers.forEach((p) => p.setVelocity(0, 0));
+    this.homeGk.sprite.setVelocity(0, 0);
+    this.awayGk.sprite.setVelocity(0, 0);
+    this.homePlayers.forEach((p) => p.update());
+    this.awayPlayers.forEach((p) => p.update());
+  }
+
   private switchPlayer(): void {
-    const ballPos = { x: this.ball.x, y: this.ball.y };
-    let best: Player | null = null;
-    let bestDist = Infinity;
-    for (const p of this.homePlayers) {
-      if (p === this.activePlayer) continue;
-      const d = distance({ x: p.x, y: p.y }, ballPos);
-      if (d < bestDist) {
-        bestDist = d;
-        best = p;
-      }
-    }
-    if (!best) return;
+    const target = findSwitchTarget(this.homePlayers, this.activePlayer, this.ball.position());
+    if (!target) return;
     this.activePlayer.setActive(false);
-    this.activePlayer = best;
+    this.activePlayer = target;
     this.activePlayer.setActive(true);
   }
 
   private updateHomeAi(): void {
-    const ballPos = { x: this.ball.x, y: this.ball.y };
+    const ballPos = this.ball.position();
     const activePos = { x: this.activePlayer.x, y: this.activePlayer.y };
     const nearestIdx = this.findNearest(this.homePlayers, ballPos, true);
     for (let i = 0; i < this.homePlayers.length; i++) {
@@ -252,7 +323,7 @@ export class MatchScene extends Phaser.Scene {
   }
 
   private updateAwayAi(): void {
-    const ballPos = { x: this.ball.x, y: this.ball.y };
+    const ballPos = this.ball.position();
     const noActive = { x: -10000, y: -10000 };
     const nearestIdx = this.findNearest(this.awayPlayers, ballPos, false);
     for (let i = 0; i < this.awayPlayers.length; i++) {
@@ -271,7 +342,40 @@ export class MatchScene extends Phaser.Scene {
     }
   }
 
-  private findNearest(players: Player[], ballPos: Vec2, skipActive: boolean): number {
+  private updateGoalkeepers(delta: number): void {
+    this.updateGk(this.homeGk, this.leftGoal, delta);
+    this.updateGk(this.awayGk, this.rightGoal, delta);
+  }
+
+  private updateGk(gk: Goalkeeper, goal: Goal, delta: number): void {
+    if (this.gkHoldingMs > 0) {
+      this.gkHoldingMs -= delta;
+      const cleared = clearBall(gk, this.ball);
+      if (cleared === 'cleared') {
+        this.gkHoldingMs = 0;
+      }
+      return;
+    }
+
+    const caught = tryCatch(gk, this.ball);
+    if (caught === 'caught') {
+      this.gkHoldingMs = 700;
+      return;
+    }
+
+    const action = decideGkAction(gk, this.ball);
+    if (action === 'dive') {
+      gk.diveToward(this.ball.position());
+    } else if (action === 'track') {
+      gk.track(this.ball.position());
+    } else {
+      gk.track(this.ball.position());
+    }
+
+    void goal;
+  }
+
+  private findNearest(players: Player[], ballPos: { x: number; y: number }, skipActive: boolean): number {
     let best = -1;
     let bestDist = Infinity;
     for (let i = 0; i < players.length; i++) {
@@ -288,11 +392,12 @@ export class MatchScene extends Phaser.Scene {
   }
 
   private checkGoals(): void {
-    if (this.rightGoal.checkBall(this.ball.x, this.ball.y)) {
+    const pos = this.ball.position();
+    if (this.rightGoal.checkBall(pos.x, pos.y)) {
       this.onGoal('home');
       return;
     }
-    if (this.leftGoal.checkBall(this.ball.x, this.ball.y)) {
+    if (this.leftGoal.checkBall(pos.x, pos.y)) {
       this.onGoal('away');
     }
   }
@@ -300,69 +405,41 @@ export class MatchScene extends Phaser.Scene {
   private handleKick(): void {
     const kick = this.inputSystem.consumeKick();
     if (!kick) return;
-    const px = this.activePlayer.x;
-    const py = this.activePlayer.y;
-    const bx = this.ball.x;
-    const by = this.ball.y;
-    if (Math.hypot(bx - px, by - py) > GameConfig.kick.possessionRadius) return;
-    this.ball.kick(kick.aim.x - px, kick.aim.y - py, kick.power);
+    tryKick(this.ball, this.activePlayer, kick.aim, kick.power, GameConfig.kick.possessionRadius);
   }
 
   private handlePass(): void {
     const aim = this.inputSystem.consumePass();
     if (!aim) return;
-    const px = this.activePlayer.x;
-    const py = this.activePlayer.y;
-    const bx = this.ball.x;
-    const by = this.ball.y;
-    if (Math.hypot(bx - px, by - py) > GameConfig.kick.possessionRadius) return;
-
-    const aimDx = aim.x - px;
-    const aimDy = aim.y - py;
-    const aimLen = Math.hypot(aimDx, aimDy);
-    if (aimLen < 0.001) return;
-    const aimNorm = { x: aimDx / aimLen, y: aimDy / aimLen };
-
-    let target: Player | null = null;
-    let bestScore = Infinity;
-    const coneHalf = (GameConfig.pass.coneDeg * Math.PI) / 180 / 2;
-
-    for (const p of this.homePlayers) {
-      if (p === this.activePlayer) continue;
-      const dx = p.x - px;
-      const dy = p.y - py;
-      const d = Math.hypot(dx, dy);
-      if (d < 1 || d > GameConfig.pass.radius) continue;
-      const nx = dx / d;
-      const ny = dy / d;
-      const dot = nx * aimNorm.x + ny * aimNorm.y;
-      const angle = Math.acos(Math.min(1, Math.max(-1, dot)));
-      if (angle > coneHalf) continue;
-      const score = angle + d * 0.001;
-      if (score < bestScore) {
-        bestScore = score;
-        target = p;
-      }
-    }
-
+    const from = { x: this.activePlayer.x, y: this.activePlayer.y };
+    const coneHalf = (GameConfig.pass.coneDeg * Math.PI) / 360;
+    const target = findPassTarget(
+      from,
+      aim,
+      this.homePlayers,
+      this.activePlayer,
+      GameConfig.pass.radius,
+      coneHalf
+    );
+    const dist = distance(from, { x: this.ball.x, y: this.ball.y });
+    if (dist > GameConfig.kick.possessionRadius) return;
     if (target) {
-      const tx = target.x - bx;
-      const ty = target.y - by;
-      this.ball.kick(tx, ty, GameConfig.pass.speed);
+      this.ball.kick(target.x - this.ball.x, target.y - this.ball.y, GameConfig.pass.speed);
     } else {
-      this.ball.kick(aimDx, aimDy, GameConfig.pass.speed);
+      this.ball.kick(aim.x - this.activePlayer.x, aim.y - this.activePlayer.y, GameConfig.pass.speed);
     }
   }
 
   private onGoal(scoringSide: 'home' | 'away'): void {
-    this.goalCooldown = true;
-    if (scoringSide === 'home') this.score.home += 1;
-    else this.score.away += 1;
-    this.updateHud();
-    this.time.delayedCall(1500, () => {
-      this.resetPositions();
-      this.goalCooldown = false;
+    this.match = recordGoal(this.match, scoringSide);
+    this.hud.setScore(this.match.score.home, this.match.score.away);
+    this.toast.show({
+      text: 'GOAL! ' + (scoringSide === 'home' ? 'HOME' : 'AWAY'),
+      color: '#facc15',
+      durationMs: 1500,
     });
+    this.cameras.main.shake(300, 0.008);
+    this.phaseTimerMs = 1800;
   }
 
   private resetPositions(): void {
@@ -387,6 +464,10 @@ export class MatchScene extends Phaser.Scene {
       p.sprite.setAngularVelocity(0);
       p.update();
     }
+
+    this.homeGk.reset();
+    this.awayGk.reset();
+    this.gkHoldingMs = 0;
   }
 
   private drawPitch(): void {
