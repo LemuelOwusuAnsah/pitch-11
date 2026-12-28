@@ -13,6 +13,7 @@ import {
   createMatch,
   recordGoal,
   toKickoff,
+import { PauseController } from '../systems/PauseController';
   toPlay,
   toHalftime,
   toFulltime,
@@ -63,6 +64,7 @@ export class MatchScene extends Phaser.Scene {
   private phaseTimerMs = 0;
   private halftimeShown = false;
   private gkHoldingMs = 0;
+  private pause!: PauseController;
 
   constructor() {
     super(GameConfig.sceneKeys.match);
@@ -120,6 +122,7 @@ export class MatchScene extends Phaser.Scene {
     this.hud.setClock(this.clock.display());
 
     this.match = toKickoff(this.match);
+    this.pause = new PauseController(this, { onRestart: () => this.scene.restart(), onMenu: () => this.scene.restart() });
     this.phaseTimerMs = 1500;
     this.toast.show({ text: 'KICK-OFF', durationMs: 1200 });
   }
@@ -200,6 +203,7 @@ export class MatchScene extends Phaser.Scene {
   }
 
   public update(_time: number, delta: number): void {
+    if (this.pause.isPaused()) return;
     if (this.match.phase === 'kickoff') {
       this.phaseTimerMs -= delta;
       this.freezeAll();

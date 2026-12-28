@@ -7,11 +7,9 @@ export type PauseControllerHandlers = {
 };
 
 export class PauseController {
-  private readonly scene: Phaser.Scene;
   private readonly menu: PauseMenu;
 
   constructor(scene: Phaser.Scene, handlers: PauseControllerHandlers) {
-    this.scene = scene;
     this.menu = new PauseMenu(scene);
     this.menu.setOnAction((action: PauseAction) => this.handle(action, handlers));
   }
@@ -41,7 +39,6 @@ export class PauseController {
   }
 
   public destroy(): void {
-    void this.scene;
     this.menu.hide();
   }
 }
