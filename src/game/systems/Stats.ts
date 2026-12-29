@@ -77,3 +77,37 @@ export function shotAccuracyPercent(stats: MatchStats): number {
   if (stats.shots === 0) return 0;
   return Math.round((stats.shotsOnTarget / stats.shots) * 100);
 }
+
+export class StatsTracker {
+  public home: MatchStats = emptyStats();
+  public away: MatchStats = emptyStats();
+
+  public reset(): void {
+    this.home = emptyStats();
+    this.away = emptyStats();
+  }
+
+  public shot(side: 'home' | 'away', onTarget: boolean): void {
+    if (side === 'home') this.home = recordShot(this.home, onTarget);
+    else this.away = recordShot(this.away, onTarget);
+  }
+
+  public pass(side: 'home' | 'away', completed: boolean): void {
+    if (side === 'home') this.home = recordPass(this.home, completed);
+    else this.away = recordPass(this.away, completed);
+  }
+
+  public tackle(side: 'home' | 'away', won: boolean): void {
+    if (side === 'home') this.home = recordTackle(this.home, won);
+    else this.away = recordTackle(this.away, won);
+  }
+
+  public possession(side: 'home' | 'away', deltaMs: number): void {
+    if (side === 'home') this.home = addPossession(this.home, deltaMs);
+    else this.away = addPossession(this.away, deltaMs);
+  }
+
+  public homePossessionPercent(): number {
+    return possessionPercent(this.home, this.away);
+  }
+}

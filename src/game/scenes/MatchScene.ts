@@ -14,6 +14,8 @@ import {
   recordGoal,
   toKickoff,
 import { PauseController } from '../systems/PauseController';
+import { StatsTracker } from '../systems/Stats';
+import { isShotOnTarget } from '../systems/ShotOnTarget';
   toPlay,
   toHalftime,
   toFulltime,
@@ -65,6 +67,7 @@ export class MatchScene extends Phaser.Scene {
   private halftimeShown = false;
   private gkHoldingMs = 0;
   private pause!: PauseController;
+  private stats = new StatsTracker();
 
   constructor() {
     super(GameConfig.sceneKeys.match);
@@ -409,7 +412,10 @@ export class MatchScene extends Phaser.Scene {
   private handleKick(): void {
     const kick = this.inputSystem.consumeKick();
     if (!kick) return;
-    tryKick(this.ball, this.activePlayer, kick.aim, kick.power, GameConfig.kick.possessionRadius);
+    if (tryKick(this.ball, this.activePlayer, kick.aim, kick.power, GameConfig.kick.possessionRadius) === 'kicked') {
+      const onTarget = isShotOnTarget(this.ball, this.rightGoal).onTarget;
+      this.stats.shot('home', onTarget);
+    }
   }
 
   private handlePass(): void {
@@ -429,8 +435,10 @@ export class MatchScene extends Phaser.Scene {
     if (dist > GameConfig.kick.possessionRadius) return;
     if (target) {
       this.ball.kick(target.x - this.ball.x, target.y - this.ball.y, GameConfig.pass.speed);
+      this.stats.pass('home', true);
     } else {
       this.ball.kick(aim.x - this.activePlayer.x, aim.y - this.activePlayer.y, GameConfig.pass.speed);
+      this.stats.pass('home', false);
     }
   }
 
