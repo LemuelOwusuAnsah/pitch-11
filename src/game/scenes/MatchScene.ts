@@ -13,14 +13,14 @@ import {
   createMatch,
   recordGoal,
   toKickoff,
-import { PauseController } from '../systems/PauseController';
-import { StatsTracker } from '../systems/Stats';
-import { isShotOnTarget } from '../systems/ShotOnTarget';
   toPlay,
   toHalftime,
   toFulltime,
   type MatchData,
 } from '../systems/MatchState';
+import { PauseController } from '../systems/PauseController';
+import { StatsTracker } from '../systems/Stats';
+import { isShotOnTarget } from '../systems/ShotOnTarget';
 import { MatchClock } from '../systems/Clock';
 import { Hud } from '../systems/Hud';
 import { Toast } from '../systems/Toast';
